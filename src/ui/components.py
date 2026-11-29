@@ -450,7 +450,7 @@ def render_document(d: Detail, *, key: str) -> None:
                         {
                             "Field": f["field"],
                             "Value": f["value"],
-                            "Found on": "assumed (not stated)"
+                            "Found on": "assumed"
                             if f["assumed"]
                             else ", ".join(f"line {n}" for n in f["lines"][:3]) or "not found",
                         }

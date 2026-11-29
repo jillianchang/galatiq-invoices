@@ -254,11 +254,6 @@ def render_case(ctx: Ctx, d) -> None:
         with st.container(key=f"card-tl-{sub['id']}"):
             html_block(timeline_html(d, checks))
 
-        with st.expander("The document, next to what was extracted"):
-            render_document(d, key="case")
-        with st.expander("Audit trail and evidence"):
-            render_audit(d)
-
     with right:
         if sub["id"] in queue_ids(ctx):
             with st.container(key=f"card-decide-{sub['id']}"):
@@ -268,6 +263,12 @@ def render_case(ctx: Ctx, d) -> None:
                 outcome_panel(d)
         with st.container(key=f"card-essentials-{sub['id']}"):
             html_block(essentials_html(d))
+
+    # Full width: the document and its extracted values side by side need the room.
+    with st.expander("The document, next to what was extracted"):
+        render_document(d, key="case")
+    with st.expander("Audit trail and evidence"):
+        render_audit(d)
 
 
 def outcome_panel(d) -> None:
