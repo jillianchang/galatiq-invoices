@@ -1,4 +1,4 @@
-.PHONY: install test lint fmt seed check-llm eval eval-replay
+.PHONY: install test lint fmt seed check-llm eval eval-replay demo dashboard
 
 install:
 	uv sync
@@ -25,3 +25,9 @@ eval:
 
 eval-replay:
 	uv run python -m evals.run --llm replay
+
+demo:
+	uv run python main.py --invoice_dir=data/invoices --reset
+
+dashboard:
+	uv run streamlit run app.py

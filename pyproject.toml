@@ -13,6 +13,7 @@ dependencies = [
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
     "rich>=15.0.0",
+    "streamlit>=1.67.0",
 ]
 
 [dependency-groups]

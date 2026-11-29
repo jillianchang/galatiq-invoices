@@ -14,7 +14,7 @@ from src.config import ROOT, load_policy
 from src.db import connect, get_inventory, init_db
 from src.gate import compute_gate
 from src.grounding import check_grounding
-from src.ingestion import IngestionResult, ingest
+from src.ingestion import IngestionResult, document_findings, ingest
 from src.normalize import normalize_invoice
 from src.parsers.documents import load_document
 from src.schemas import Action, Gate, Invoice
@@ -51,7 +51,8 @@ def llm_invoice(name, lines=None, **changes):
         ]
     extracted = TRUTH[name].model_copy(update=changes)
     inv = normalize_invoice(to_invoice(extracted, name, fmt), CATALOG)
-    return IngestionResult(inv, raw, f"hash-{name}", "llm", attempts=1)
+    found = document_findings(DATA / name) if fmt == "pdf" else []
+    return IngestionResult(inv, raw, f"hash-{name}", "llm", attempts=1, findings=found)
 
 
 def assert_expected(name, findings):

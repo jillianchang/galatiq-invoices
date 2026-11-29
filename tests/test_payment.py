@@ -93,3 +93,37 @@ def test_pending_intent_blocks_payment(conn):
 def test_nonpositive_amount_is_blocked(conn, amount):
     bank = Bank()
     assert pay(conn, bank, amount=amount).status == "blocked" and bank.calls == []
+
+
+def test_approved_revision_pays_only_the_difference(conn):
+    bank = Bank()
+    pay(conn, bank, amount="1890")
+    delta = pay_invoice(
+        conn,
+        invoice_id=2,
+        fingerprint="v|INV-1",
+        content_hash="c2",
+        vendor="Widgets Inc.",
+        amount=Decimal("5940"),
+        pay_fn=bank,
+        pay_difference=True,
+    )
+    assert delta.status == "paid" and delta.amount == Decimal("4050.00")
+    assert bank.calls[-1] == ("Widgets Inc.", Decimal("4050.00"))
+
+
+def test_revision_with_nothing_owed_is_blocked(conn):
+    bank = Bank()
+    pay(conn, bank, amount="5000")
+    lower = pay_invoice(
+        conn,
+        invoice_id=2,
+        fingerprint="v|INV-1",
+        content_hash="c2",
+        vendor="Widgets Inc.",
+        amount=Decimal("4000"),
+        pay_fn=bank,
+        pay_difference=True,
+    )
+    assert lower.status == "blocked" and "Nothing more is owed" in lower.message
+    assert len(bank.calls) == 1

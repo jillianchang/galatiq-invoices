@@ -1,0 +1,36 @@
+{
+  "invoice_number": "INV-2004",
+  "vendor": {
+    "name": "Pinecrest Components",
+    "address": "410 Mill St, Burlington, VT 05401"
+  },
+  "date": "2026-02-05",
+  "due_date": "2026-03-07",
+  "line_items": [
+    {
+      "item": "WidgetA",
+      "quantity": 12,
+      "unit_price": 250.0,
+      "amount": 3000.0
+    },
+    {
+      "item": "WidgetB",
+      "quantity": 6,
+      "unit_price": 500.0,
+      "amount": 3000.0
+    },
+    {
+      "item": "GadgetX",
+      "quantity": 4,
+      "unit_price": 750.0,
+      "amount": 3000.0
+    }
+  ],
+  "subtotal": 9000.0,
+  "tax_rate": 0.0,
+  "tax_amount": 0.0,
+  "total": 9000.0,
+  "currency": "USD",
+  "payment_terms": "Net 30",
+  "notes": "PO-2026-0418 matched. Goods receipt confirmed. Three-way match passed; approved for automatic payment."
+}

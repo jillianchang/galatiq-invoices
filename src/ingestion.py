@@ -23,6 +23,8 @@ from typing import Literal
 from src.agents.extraction import ExtractionAgent, to_invoice
 from src.normalize import normalize_invoice
 from src.parsers import STRUCTURED_PARSERS, EmptyDocument, ParseError, load_document
+from src.parsers.documents import hidden_text
+from src.rules.codes import finding
 from src.schemas import Action, Finding, Invoice, SourceFormat
 
 
@@ -86,15 +88,44 @@ def ingest(
         {"event": "llm_extraction", "attempts": outcome.attempts, "history": outcome.history}
     )
     if not outcome.ok or outcome.extracted is None:
+        unavailable = any(e.startswith("LLM unavailable") for e in outcome.errors)
+        if unavailable and "No cached response" in " ".join(outcome.errors):
+            reason = (
+                "the extraction model isn't available: replay mode has no recording for this "
+                "document (set LLM_API_KEY to read new documents)"
+            )
+        elif unavailable:
+            reason = "the extraction model isn't available"
+        else:
+            reason = "grounding checks still failing after retries"
         return failed(
             text,
             fmt,
-            "grounding checks still failing after retries",
+            reason,
             attempts=outcome.attempts,
             errors=outcome.errors,
         )
     invoice = normalize_invoice(to_invoice(outcome.extracted, path.name, fmt), catalog)
-    return IngestionResult(invoice, text, raw_hash, "llm", outcome.attempts, events=events)
+    findings = document_findings(path) if fmt == "pdf" else []
+    return IngestionResult(
+        invoice, text, raw_hash, "llm", outcome.attempts, findings=findings, events=events
+    )
+
+
+def document_findings(path: Path) -> list[Finding]:
+    """Findings about the PDF itself rather than its extracted text."""
+    hidden = hidden_text(path)
+    if not hidden:
+        return []
+    return [
+        finding(
+            "hidden_text",
+            "The PDF contains text a reader can't see ("
+            + " and ".join(hidden["why"])
+            + f"): {hidden['text'][:160]!r}. The model reads it; a person wouldn't.",
+            hidden,
+        )
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -6,11 +6,13 @@ approval:
   critic_required_when: [over_threshold, any_finding]
   max_critic_rounds: 2
   approve_requires_no_unresolved_objections: true   # an APPROVE the critic still objects to becomes HOLD
+  split_window_days: 7       # same vendor, each invoice under the threshold, together over it
 
 price_tolerance:
   silent_pct: 0.05
   warn_with_reason_pct: 0.25
 
+vendor_lookalike_similarity: 0.88   # name similarity to a vendor on file that counts as a lookalike
 money_tolerance_usd: 0.01
 terms_tolerance_days: 3
 

@@ -26,6 +26,7 @@ class ApprovalPolicy(BaseModel):
     critic_required_when: list[str]
     max_critic_rounds: int
     approve_requires_no_unresolved_objections: bool
+    split_window_days: int = 7
 
 
 class PriceTolerance(BaseModel):
@@ -56,6 +57,7 @@ class LLMPolicy(BaseModel):
 class Policy(BaseModel):
     approval: ApprovalPolicy
     price_tolerance: PriceTolerance
+    vendor_lookalike_similarity: Decimal = Decimal("0.88")
     money_tolerance_usd: Decimal
     terms_tolerance_days: int
     fx_rates_to_usd: dict[str, Decimal]

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from src.agents.investigator import InvestigationOutcome, InvestigatorAgent
 from src.config import Policy
-from src.history import check_history
+from src.history import check_history, check_split_invoice, check_vendor_lookalike
 from src.ingestion import IngestionResult
 from src.rules import RuleContext, check_text_signals, run_rules
 from src.rules.context import Inventory
@@ -46,6 +46,16 @@ def validate(
 
     history = check_history(conn, ingestion.invoice, ingestion.raw_hash)
     findings += history
+    if not any(f.code in ("duplicate", "reprocessed_submission") for f in history):
+        findings += check_vendor_lookalike(
+            conn, ingestion.invoice, policy.vendor_lookalike_similarity
+        )
+        findings += check_split_invoice(
+            conn,
+            ingestion.invoice,
+            policy.approval.threshold_usd,
+            policy.approval.split_window_days,
+        )
     findings += run_rules(ctx)
     events.append({"event": "rules", "codes": [f.code for f in findings]})
 

@@ -39,13 +39,16 @@ OPERATIONAL_DDL = """
 CREATE TABLE IF NOT EXISTS submissions (
     id             INTEGER PRIMARY KEY AUTOINCREMENT,
     run_id         TEXT NOT NULL,
-    source_path    TEXT NOT NULL,
+    source_path    TEXT NOT NULL,  -- file name, as shown in messages
+    source_location TEXT,          -- full path, for the dashboard's document view
     raw_hash       TEXT NOT NULL,
     fingerprint    TEXT,
     content_hash   TEXT,
     invoice_id     INTEGER REFERENCES invoices(id),
     gate           TEXT,
     outcome        TEXT,
+    extraction_method TEXT,        -- parser, llm, failed
+    invoice_json   TEXT,           -- this submission's extracted invoice
     created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 CREATE INDEX IF NOT EXISTS idx_submissions_raw_hash ON submissions(raw_hash);
@@ -84,6 +87,9 @@ CREATE TABLE IF NOT EXISTS decisions (
     gate          TEXT NOT NULL,
     decision      TEXT NOT NULL,
     reasoning     TEXT,
+    recommended_action TEXT,
+    vendor_message TEXT,
+    notes_json    TEXT,
     critic_json   TEXT,
     approver      TEXT NOT NULL,
     created_at    TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
@@ -115,7 +121,10 @@ CREATE INDEX IF NOT EXISTS idx_audit_events_submission ON audit_events(submissio
 
 -- The spec's rejection log: every non-paid outcome with its reasoning and reason codes.
 -- A view, not a table, so it can never disagree with the decisions it summarizes.
-CREATE VIEW IF NOT EXISTS rejection_log AS
+-- Recreated on every init so its definition stays current; uses the latest decision,
+-- which may be a person's (src/review.py).
+DROP VIEW IF EXISTS rejection_log;
+CREATE VIEW rejection_log AS
 SELECT
     s.id          AS submission_id,
     s.run_id,
@@ -129,7 +138,8 @@ SELECT
       WHERE f.submission_id = s.id AND f.action <> 'INFO') AS reason_codes,
     s.created_at
 FROM submissions s
-LEFT JOIN decisions d ON d.submission_id = s.id
+LEFT JOIN decisions d ON d.id = (
+    SELECT MAX(id) FROM decisions WHERE submission_id = s.id)
 WHERE s.outcome IS NOT NULL AND s.outcome <> 'PAID';
 """
 
@@ -150,10 +160,34 @@ def connect(path: Path | str = DEFAULT_DB_PATH) -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release, so an existing inventory.db keeps working.
+ADDED_COLUMNS = {
+    "submissions": [
+        ("source_location", "TEXT"),
+        ("extraction_method", "TEXT"),
+        ("invoice_json", "TEXT"),
+    ],
+    "decisions": [
+        ("recommended_action", "TEXT"),
+        ("vendor_message", "TEXT"),
+        ("notes_json", "TEXT"),
+    ],
+}
+
+
+def _add_missing_columns(conn: sqlite3.Connection) -> None:
+    for table, columns in ADDED_COLUMNS.items():
+        existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, kind in columns:
+            if name not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     """Create all tables if missing and (re)seed inventory. Safe to run repeatedly."""
     conn.executescript(REFERENCE_DDL)
     conn.executescript(OPERATIONAL_DDL)
+    _add_missing_columns(conn)
     conn.executemany(
         "INSERT OR REPLACE INTO inventory (item, stock, unit_price) VALUES (?, ?, ?)",
         INVENTORY_SEED,

@@ -37,8 +37,10 @@ def run(tmp_path, scenario, files=FILES, *, responder=None, mode="live"):
 def test_batch_totals_follow_from_the_expectations():
     names = [p.name for p in FILES]
     assert expected_totals("batch", names) == {
-        "paid": 7,  # PLAN.md's six, plus invoice_2005_clean_large.json
-        "paid_amount": "38825.00",
+        # PLAN.md's six, plus 2005 (clean, over the threshold) and 2007a (the first half
+        # of a split purchase: a split can't be seen until the second half arrives).
+        "paid": 8,
+        "paid_amount": "44325.00",
         "duplicates_blocked": 3,
         "revisions_held": 1,
     }

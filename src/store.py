@@ -17,10 +17,17 @@ from src.normalize import normalize_vendor
 from src.schemas import Finding, Invoice, Status
 
 
-def start_submission(conn: sqlite3.Connection, run_id: str, source_path: str, raw_hash: str) -> int:
+def start_submission(
+    conn: sqlite3.Connection,
+    run_id: str,
+    source_path: str,
+    raw_hash: str,
+    source_location: str | None = None,
+) -> int:
     cur = conn.execute(
-        "INSERT INTO submissions (run_id, source_path, raw_hash) VALUES (?, ?, ?)",
-        (run_id, source_path, raw_hash),
+        "INSERT INTO submissions (run_id, source_path, source_location, raw_hash) "
+        "VALUES (?, ?, ?, ?)",
+        (run_id, source_path, source_location, raw_hash),
     )
     conn.commit()
     return cur.lastrowid  # type: ignore[return-value]
@@ -99,6 +106,11 @@ def finalize(
     approver: str,
     critic: list[dict] | None,
     update_invoice_status: bool,
+    invoice: Invoice | None = None,
+    extraction_method: str | None = None,
+    recommended_action: str | None = None,
+    vendor_message: str | None = None,
+    notes: list[str] | None = None,
 ) -> None:
     conn.executemany(
         "INSERT INTO findings (submission_id, code, action, message, evidence_json, source) "
@@ -116,13 +128,30 @@ def finalize(
         ],
     )
     conn.execute(
-        "INSERT INTO decisions (submission_id, gate, decision, reasoning, critic_json, approver) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (submission_id, gate, decision, reasoning, json.dumps(critic or []), approver),
+        "INSERT INTO decisions (submission_id, gate, decision, reasoning, recommended_action, "
+        "vendor_message, notes_json, critic_json, approver) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            submission_id,
+            gate,
+            decision,
+            reasoning,
+            recommended_action,
+            vendor_message,
+            json.dumps(notes or []),
+            json.dumps(critic or []),
+            approver,
+        ),
     )
     conn.execute(
-        "UPDATE submissions SET gate = ?, outcome = ? WHERE id = ?",
-        (gate, outcome.value, submission_id),
+        "UPDATE submissions SET gate = ?, outcome = ?, extraction_method = ?, invoice_json = ? "
+        "WHERE id = ?",
+        (
+            gate,
+            outcome.value,
+            extraction_method,
+            invoice.model_dump_json() if invoice is not None else None,
+            submission_id,
+        ),
     )
     if update_invoice_status:
         # A paid invoice stays PAID: money moved, whatever a later rerun decides.

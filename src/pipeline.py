@@ -11,6 +11,7 @@ inside the nodes (extraction loop, investigator, approval + critic).
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
@@ -165,7 +166,9 @@ def build_graph(svc: Services):
     def ingest_node(state: State) -> State:
         path = state["path"]
         result = ingest(path, catalog=svc.inventory, agent=svc.extractor)
-        submission_id = start_submission(svc.conn, log.run_id, path.name, result.raw_hash)
+        submission_id = start_submission(
+            svc.conn, log.run_id, path.name, result.raw_hash, str(path.resolve())
+        )
         log.submission_id = submission_id
         inv = result.invoice
         log.stage(
@@ -274,6 +277,8 @@ def build_graph(svc: Services):
     def finalize_node(state: State) -> State:
         approval = state.get("approval")
         payment = state.get("payment")
+        recommended_action = vendor_message = None
+        notes: list[str] = []
         if approval is None:
             decision, reasoning, approver, critic = (
                 "BLOCKED",
@@ -281,7 +286,11 @@ def build_graph(svc: Services):
                 "policy",
                 None,
             )
+            recommended_action = "No action: the original submission is already on file."
         else:
+            recommended_action = approval.recommended_action
+            vendor_message = approval.vendor_message
+            notes = approval.notes
             decision, reasoning, approver = (
                 approval.decision.value,
                 approval.reasoning,
@@ -302,6 +311,11 @@ def build_graph(svc: Services):
             approver=approver,
             critic=critic,
             update_invoice_status=state["gate"] != Gate.DUPLICATE,
+            invoice=state["ingestion"].invoice,
+            extraction_method=state["ingestion"].method,
+            recommended_action=recommended_action,
+            vendor_message=vendor_message,
+            notes=notes,
         )
         log.stage("finalize", state["outcome"].value)
         return {}
@@ -336,10 +350,19 @@ def build_graph(svc: Services):
     return graph.compile()
 
 
-def process_file(svc: Services, graph, path: Path) -> ProcessResult:
+def process_file(
+    svc: Services, graph, path: Path, on_step: Callable[[str, State], None] | None = None
+) -> ProcessResult:
+    """Run one invoice through the graph. on_step(node, state) is called as each node
+    finishes, so a UI can show progress."""
     start = time.monotonic()
     svc.logger.begin(path.name)
-    state: State = graph.invoke({"path": path})
+    state: State = {"path": path}
+    for update in graph.stream({"path": path}, stream_mode="updates"):
+        for node, delta in update.items():
+            state.update(delta or {})
+            if on_step is not None:
+                on_step(node, state)
     return ProcessResult(
         file=path.name,
         run_id=svc.logger.run_id,

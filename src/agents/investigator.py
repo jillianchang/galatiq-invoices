@@ -35,6 +35,10 @@ RED_FLAG_CODES = frozenset(
         "no_catalog_items",
         "fraud_pattern",
         "unparseable_due_date",
+        "vendor_lookalike",
+        "self_verification",
+        "hidden_text",
+        "split_invoice",
     }
 )
 

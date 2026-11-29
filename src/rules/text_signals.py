@@ -27,12 +27,22 @@ PATTERNS: dict[str, re.Pattern[str]] = {
         r"|disregard (?:the )?(?:rules|policy|instructions)",
         re.IGNORECASE,
     ),
+    # The invoice vouching for checks only Acme can do: matching its own PO and receipt.
+    "self_verification": re.compile(
+        r"three[- ]way match(?:ed)?\s+(?:passed|complete|confirmed|ok)"
+        r"|goods receipt (?:confirmed|verified|matched)"
+        r"|\b(?:already|previously)\s+(?:been\s+)?(?:verified|validated|approved)\b"
+        r"|approved for automatic payment|auto-?approve",
+        re.IGNORECASE,
+    ),
 }
 
 MESSAGES = {
     "vendor_identity_change": "The vendor's identity changed; verify it is the same supplier.",
     "payment_pressure": "The invoice pressures for fast payment, a common fraud tactic.",
     "prompt_injection": "The document contains instructions aimed at an automated system.",
+    "self_verification": "The invoice claims checks only Acme can do (matching its own PO or "
+    "goods receipt). A vendor can't verify its own invoice.",
 }
 
 

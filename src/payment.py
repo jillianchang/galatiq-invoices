@@ -43,7 +43,10 @@ def pay_invoice(
     vendor: str | None,
     amount: Decimal | None,
     pay_fn: Callable = mock_payment,
+    pay_difference: bool = False,
 ) -> PaymentResult:
+    """Pay `amount` once. With pay_difference (a person approved a revision of a paid
+    invoice), pay only what the earlier versions didn't already cover."""
     if not fingerprint or not vendor or amount is None or amount <= 0:
         return PaymentResult("blocked", "Missing vendor, invoice number, or a positive amount.")
     amount = amount.quantize(Decimal("0.01"))
@@ -70,12 +73,23 @@ def pay_invoice(
             amount,
         )
 
-    other = conn.execute(
+    others = conn.execute(
         "SELECT p.amount, p.completed_at FROM payments p JOIN invoices i ON i.id = p.invoice_id "
         "WHERE i.fingerprint = ? AND p.status = 'COMPLETED'",
         (fingerprint,),
-    ).fetchone()
-    if other:
+    ).fetchall()
+    if pay_difference:
+        paid_before = sum((Decimal(o["amount"]) for o in others), Decimal("0"))
+        amount -= paid_before
+        if amount <= 0:
+            return PaymentResult(
+                "blocked",
+                f"Nothing more is owed: ${paid_before:,.2f} was already paid on earlier versions.",
+                key,
+                amount,
+            )
+    elif others:
+        other = others[0]
         return PaymentResult(
             "blocked",
             "A different version of this invoice was already paid "

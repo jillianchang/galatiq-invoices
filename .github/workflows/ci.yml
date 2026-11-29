@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # No API key in CI: every model call replays from the committed recordings in
+      # evals/llm_cache. The model names are part of each recording's key.
+      LLM_MODE: replay
+      LLM_MODEL: openai/gpt-oss-120b
+      LLM_MODEL_FAST: openai/gpt-oss-20b
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Tests
+        run: uv run pytest -q
+
+      - name: Evals (replay of the recorded agents; fails on any hard check)
+        run: uv run python -m evals.run --llm replay
+
+      - name: Keep the eval report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-report
+          path: evals/results/*/report.json
+          if-no-files-found: ignore

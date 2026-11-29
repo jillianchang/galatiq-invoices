@@ -43,10 +43,14 @@ CODES: dict[str, Action] = {
     "stale_revision": A.HOLD,
     "supersedes_unpaid_invoice": A.INFO,
     "corrected_resubmission": A.INFO,
+    "vendor_lookalike": A.HOLD,
+    "split_invoice": A.HOLD,
     # text signals (deterministic backstop) and composite
     "vendor_identity_change": A.HOLD,
     "payment_pressure": A.HOLD,
     "prompt_injection": A.HOLD,
+    "self_verification": A.HOLD,
+    "hidden_text": A.HOLD,
     "fraud_pattern": A.REJECT,
     # investigator agent only
     "suspected_fraud": A.REJECT,
