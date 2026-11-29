@@ -14,6 +14,7 @@ from src.llm.client import (
     LLMUnavailable,
     PromptTooLarge,
     StructuredOutputError,
+    ToolCallRejected,
     parse_wait_seconds,
     strict_json_schema,
 )
@@ -187,3 +188,42 @@ def test_pacer_waits_for_window_and_honors_penalty():
     pacer.penalize(10)
     _, waited = pacer.acquire(1)
     assert waited >= 10
+
+
+def test_a_rejected_tool_call_is_recorded_and_replayed(tmp_path):
+    """Replay must follow the path the live run took, including a provider rejecting a
+    tool call; otherwise the request after the rejection never matches a recording."""
+    rejection = http_error(
+        openai.BadRequestError,
+        400,
+        body="Tool call validation failed: attempted to call tool 'json' which was not in "
+        "request.tools",
+    )
+    messages = [{"role": "user", "content": "review this"}]
+    tools = [{"type": "function", "function": {"name": "submit_review", "parameters": {}}}]
+    recorder, _, _ = make_client(tmp_path, FakeOpenAI(rejection), mode="record")
+    with pytest.raises(ToolCallRejected) as live:
+        recorder.complete("critic", messages, tools=tools, tool_choice="auto")
+
+    nothing = FakeOpenAI()  # replay must not reach the provider
+    replayer, _, _ = make_client(tmp_path, nothing, mode="replay")
+    with pytest.raises(ToolCallRejected) as replayed:
+        replayer.complete("critic", messages, tools=tools, tool_choice="auto")
+    assert str(replayed.value) == str(live.value)  # same text, so the next request matches
+    assert nothing.requests == []
+
+
+def test_unparseable_model_output_counts_as_a_rejected_call(tmp_path):
+    """Groq reports malformed gpt-oss output as a 400 "Parsing failed ... failed_generation":
+    a problem with what the model generated, so the caller may ask again, and it's
+    recorded like any other rejection."""
+    error = http_error(
+        openai.BadRequestError,
+        400,
+        body="Parsing failed. The model generated output that could not be parsed. "
+        "See 'failed_generation' for more details.",
+    )
+    tools = [{"type": "function", "function": {"name": "submit_review", "parameters": {}}}]
+    client, _, _ = make_client(tmp_path, FakeOpenAI(error), mode="record")
+    with pytest.raises(ToolCallRejected):
+        client.complete("critic", [{"role": "user", "content": "x"}], tools=tools)

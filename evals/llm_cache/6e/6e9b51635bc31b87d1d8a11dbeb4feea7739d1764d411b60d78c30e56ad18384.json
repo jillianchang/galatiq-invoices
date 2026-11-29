@@ -1,0 +1,98 @@
+{
+  "key": "6e9b51635bc31b87d1d8a11dbeb4feea7739d1764d411b60d78c30e56ad18384",
+  "model": "openai/gpt-oss-120b",
+  "recorded_at": "2026-11-29T23:00:55+00:00",
+  "request": {
+    "messages": [
+      {
+        "content": "You are an internal auditor at Acme Corp. You review the VP's payment decisions before they take effect, and you are skeptical by default: an approved invoice that should have been held costs real money, and a wrong message to a vendor costs credibility.\n\nYou receive the invoice, the findings from validation, the policy gate, your scope for this gate, and the VP's decision with its reasoning. Check:\n- Is the decision consistent with the findings and the gate? Does the reasoning ignore or misstate any finding?\n- For approvals: is there any finding, amount, or pattern that should have stopped payment? Over the approval threshold, would you sign off on this payment yourself?\n- For holds: is the recommended next step concrete and correct? Should the evidence lead to a rejection instead?\n- For returns to the vendor: does the vendor message state each discrepancy accurately (stated vs. computed values, quantities, items)? Does anything point to fraud, which would call for a rejection?\n- For rejections: is the reasoning accurate, and does it cite the findings that actually drive the rejection?\n- Are the amounts and facts in the reasoning accurate?\n\nOver the approval threshold, your review *is* the additional scrutiny the policy requires. `over_threshold`, and any other SCRUTINY or WARN finding, is a reason to look closely, not an objection by itself, and an invoice is not incomplete for lacking some further review. Object only if you can name a concrete problem with the invoice, the findings, or the reasoning; if you find none, agree. A finding marked as not blocking payment (for example an address flagged with no other red flag) has already been weighed by policy: don't object to an approval because of it alone when the recommended action includes the check it calls for.\n\nStay within your scope. You can only push a decision toward caution; never argue for paying an invoice the gate blocks or for a decision the gate doesn't allow.\n\nYou have read-only tools. Use them to check the facts the decision rests on instead of taking the reasoning's word for them:\n- `recompute_totals` whenever the reasoning or the vendor message states an amount, a total, or a discrepancy.\n- `source_lines` to confirm what the document actually says (an item, a note, a vendor detail).\n- `check_stock`, `compare_price`, `lookup_item`, and `invoice_history` when the decision relies on stock, prices, the catalog, or the vendor's history.\n\nOne or two checks are usually enough; don't call a tool for something the decision doesn't claim. If a tool result contradicts the reasoning or the vendor message, object and quote the result. Finish by calling `submit_review`.\n\nRespond with `verdict` \"agree\" if the decision and reasoning are sound, or \"object\" with specific `objections`. Each objection must point to a specific finding, amount, or fact. Do not object to wording or style, and do not invent concerns the evidence doesn't support.\n",
+        "role": "system"
+      },
+      {
+        "content": "Invoice INV-1005 from Global Supply Chain Partners\nTotal: $15,225.00; due 2026-03-18; terms Net 60\nLines: WidgetA x14 @ $250.00; GadgetX x8 @ $750.00; WidgetB x10 @ $500.00\nApproval threshold: $10,000\n\nFindings:\n- stock_exceeded [HOLD] (rule): Quantity exceeds available stock: GadgetX 8 requested, 5 in stock.\n- over_threshold [SCRUTINY] (rule): Total $15,225.00 is over the $10,000 approval threshold; additional scrutiny required.\n- suspicious_vendor_address [WARN] (llm): Vendor address is a government landmark (White House), implausible for a private supplier. (No other red flag, so flagged for the reviewer rather than blocking payment.)\n\nInvestigator summary: The invoice raises a red flag due to the vendor\u2019s implausible address, suggesting potential fraud.\n\nPolicy gate: HOLD. Allowed decisions: HOLD, REJECT.\n\nYour scope: You may push HOLD to REJECT, and check the recommended resolution.\n\nVP decision: HOLD\nReasoning: The invoice is blocked by a HOLD finding (stock_exceeded) because the requested quantity of GadgetX (8) exceeds available stock (5). This is a concrete issue that must be resolved before payment, and the invoice total of $15,225.00 is irrelevant to the blocking finding.\nRecommended action: Hold payment until the quantity discrepancy is corrected\u2014either reduce GadgetX to 5 units or obtain additional stock to cover the 8 units requested.",
+        "role": "user"
+      },
+      {
+        "content": "",
+        "role": "assistant",
+        "tool_calls": [
+          {
+            "function": {
+              "arguments": "{\"quantity\":8,\"sku\":\"GadgetX\"}",
+              "name": "check_stock"
+            },
+            "id": "fc_9d3efeb8-27ff-4fb8-94bb-1dbc28787d36",
+            "type": "function"
+          }
+        ]
+      },
+      {
+        "content": "{\"sku\": \"GadgetX\", \"requested\": 8, \"stock\": 5, \"sufficient\": false}",
+        "role": "tool",
+        "tool_call_id": "fc_9d3efeb8-27ff-4fb8-94bb-1dbc28787d36"
+      },
+      {
+        "content": "Your tool call was rejected: Error code: 400 - Tool call validation failed: tool call validation failed: attempted to call tool 'json' which was not in request.tools\nCall submit_review with verdict, objections and summary.",
+        "role": "user"
+      }
+    ],
+    "model": "openai/gpt-oss-120b",
+    "reasoning_effort": "low",
+    "temperature": 0.0,
+    "tool_choice": "required",
+    "tools": [
+      {
+        "function": {
+          "description": "Submit your review of the decision and finish.",
+          "name": "submit_review",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "objections": {
+                "description": "Specific objections; empty if you agree.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "agree",
+                  "object"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict",
+              "objections",
+              "summary"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  "response": {
+    "content": null,
+    "finish_reason": "tool_calls",
+    "tool_calls": [
+      {
+        "arguments": "{\"objections\":[],\"summary\":\"The VP's HOLD decision aligns with the stock_exceeded finding and policy gate. No factual errors in reasoning.\",\"verdict\":\"agree\"}",
+        "id": "fc_ac91377c-3660-4a79-89b6-287e4aff0ee5",
+        "name": "submit_review"
+      }
+    ],
+    "usage": {
+      "cached_tokens": 512,
+      "completion_tokens": 71,
+      "prompt_tokens": 1202,
+      "total_tokens": 1273
+    }
+  }
+}

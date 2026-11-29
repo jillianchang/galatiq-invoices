@@ -1,0 +1,79 @@
+{
+  "key": "c838d675939e6a630155d09aabc915b671f5b193fb90449c01fc51d75708df07",
+  "model": "openai/gpt-oss-120b",
+  "recorded_at": "2026-11-29T23:06:54+00:00",
+  "request": {
+    "messages": [
+      {
+        "content": "You are an internal auditor at Acme Corp. You review the VP's payment decisions before they take effect, and you are skeptical by default: an approved invoice that should have been held costs real money, and a wrong message to a vendor costs credibility.\n\nYou receive the invoice, the findings from validation, the policy gate, your scope for this gate, and the VP's decision with its reasoning. Check:\n- Is the decision consistent with the findings and the gate? Does the reasoning ignore or misstate any finding?\n- For approvals: is there any finding, amount, or pattern that should have stopped payment? Over the approval threshold, would you sign off on this payment yourself?\n- For holds: is the recommended next step concrete and correct? Should the evidence lead to a rejection instead?\n- For returns to the vendor: does the vendor message state each discrepancy accurately (stated vs. computed values, quantities, items)? Does anything point to fraud, which would call for a rejection?\n- For rejections: is the reasoning accurate, and does it cite the findings that actually drive the rejection?\n- Are the amounts and facts in the reasoning accurate?\n\nOver the approval threshold, your review *is* the additional scrutiny the policy requires. `over_threshold`, and any other SCRUTINY or WARN finding, is a reason to look closely, not an objection by itself, and an invoice is not incomplete for lacking some further review. Object only if you can name a concrete problem with the invoice, the findings, or the reasoning; if you find none, agree. A finding marked as not blocking payment (for example an address flagged with no other red flag) has already been weighed by policy: don't object to an approval because of it alone when the recommended action includes the check it calls for.\n\nStay within your scope. You can only push a decision toward caution; never argue for paying an invoice the gate blocks or for a decision the gate doesn't allow.\n\nYou have read-only tools. Use them to check the facts the decision rests on instead of taking the reasoning's word for them:\n- `recompute_totals` whenever the reasoning or the vendor message states an amount, a total, or a discrepancy.\n- `source_lines` to confirm what the document actually says (an item, a note, a vendor detail).\n- `check_stock`, `compare_price`, `lookup_item`, and `invoice_history` when the decision relies on stock, prices, the catalog, or the vendor's history.\n\nOne or two checks are usually enough; don't call a tool for something the decision doesn't claim. If a tool result contradicts the reasoning or the vendor message, object and quote the result. Finish by calling `submit_review`.\n\nRespond with `verdict` \"agree\" if the decision and reasoning are sound, or \"object\" with specific `objections`. Each objection must point to a specific finding, amount, or fact. Do not object to wording or style, and do not invent concerns the evidence doesn't support.\n",
+        "role": "system"
+      },
+      {
+        "content": "Invoice INV-1004 from Precision Parts Ltd.\nTotal: $5,940.00; due 2026-02-22; terms Net 30\nLines: WidgetA x3 @ $250.00; WidgetB x2 @ $500.00; GadgetX x5 @ $750.00\nApproval threshold: $10,000\n\nFindings:\n- revision_of_paid_invoice [HOLD] (rule): Revision of an invoice already paid (invoice_1004.json, $1,890.00). The new total is $5,940.00, a change of $4,050.00; only the difference could be owed.\n- suspicious_vendor_address [WARN] (llm): Vendor address appears to be a fictional or residential address not typical for a supplier. (No other red flag, so flagged for the reviewer rather than blocking payment.)\n\nInvestigator summary: The invoice contains a vendor address that is likely fictional, raising a red flag.\n\nPolicy gate: HOLD. Allowed decisions: HOLD, REJECT.\n\nYour scope: You may push HOLD to REJECT, and check the recommended resolution.\n\nVP decision: HOLD\nReasoning: The invoice is blocked by a HOLD finding revision_of_paid_invoice, indicating it is a revision of an invoice already paid for $1,890.00 with a $4,050.00 increase. This constitutes a concrete internal issue that must be resolved before any payment.\nRecommended action: Hold payment pending verification of the revision; request supporting documentation for the additional $4,050.00 and confirm the correct amount owed before releasing funds.",
+        "role": "user"
+      },
+      {
+        "content": "Your tool call was rejected: Error code: 400 - Tool call validation failed: tool call validation failed: attempted to call tool 'json' which was not in request.tools\nCall submit_review with verdict, objections and summary.",
+        "role": "user"
+      }
+    ],
+    "model": "openai/gpt-oss-120b",
+    "reasoning_effort": "low",
+    "temperature": 0.0,
+    "tool_choice": "required",
+    "tools": [
+      {
+        "function": {
+          "description": "Submit your review of the decision and finish.",
+          "name": "submit_review",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "objections": {
+                "description": "Specific objections; empty if you agree.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "agree",
+                  "object"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict",
+              "objections",
+              "summary"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  "response": {
+    "content": null,
+    "finish_reason": "tool_calls",
+    "tool_calls": [
+      {
+        "arguments": "{\"objections\":[],\"summary\":\"The VP's HOLD decision aligns with the revision_of_paid_invoice finding, which requires verification before payment. The reasoning accurately reflects the finding, and no concrete issue mandates a REJECT. The suspicious address is only a WARN and does not block payment. Therefore, the decision is appropriate.\",\"verdict\":\"agree\"}",
+        "id": "fc_f419d052-542e-4efd-bf37-5a468a84dab4",
+        "name": "submit_review"
+      }
+    ],
+    "usage": {
+      "cached_tokens": 768,
+      "completion_tokens": 129,
+      "prompt_tokens": 1135,
+      "total_tokens": 1264
+    }
+  }
+}

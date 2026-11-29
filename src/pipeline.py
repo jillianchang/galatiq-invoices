@@ -69,14 +69,15 @@ def make_services(
 ) -> Services:
     """The agents and tools for one database, all sharing one LLM client."""
     inventory = get_inventory(conn)
+    tools = InvestigatorTools(conn, inventory, policy)  # read-only, shared by both agents
     return Services(
         conn=conn,
         policy=policy,
         inventory=inventory,
         logger=logger,
-        approval=ApprovalWorkflow(llm, policy),
+        approval=ApprovalWorkflow(llm, policy, tools),
         extractor=ExtractionAgent(llm, policy.llm.max_extraction_retries),
-        investigator=InvestigatorAgent(llm, InvestigatorTools(conn, inventory, policy)),
+        investigator=InvestigatorAgent(llm, tools),
         pay_fn=pay_fn,
     )
 
@@ -232,12 +233,14 @@ def build_graph(svc: Services):
             state["findings"],
             state["gate"],
             state.get("investigator_summary"),
+            document=state["ingestion"].raw_text,
         )
         log.stage(
             "approval",
             result.decision.value,
             approver=result.approver,
             critic=[c["verdict"] for c in result.critic_rounds],
+            critic_checks=[k["tool"] for c in result.critic_rounds for k in c.get("checks", [])],
             unresolved=len(result.unresolved_objections),
             notes=result.notes,
         )

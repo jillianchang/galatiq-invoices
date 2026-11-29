@@ -209,3 +209,141 @@ def test_allowed_decisions():
     assert allowed_decisions(Gate.HOLD, [agent_hold]) == (Decision.HOLD,)
     assert allowed_decisions(Gate.HOLD, [agent_hold, rule_hold]) == (Decision.HOLD, Decision.REJECT)
     assert allowed_decisions(Gate.ELIGIBLE, [agent_hold]) == (Decision.APPROVE, Decision.HOLD)
+
+
+# ---------- the critic's tools ----------
+
+from decimal import Decimal  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+from src.db import connect, get_inventory, init_db  # noqa: E402
+from src.schemas import LineItem  # noqa: E402
+from src.tools.db_tools import CriticTools, InvestigatorTools  # noqa: E402
+
+# 1007's arithmetic: lines $14,750 + tax $885 = $15,635, but the invoice says $15,525.
+MATH_INVOICE = Invoice(
+    invoice_number="INV-1007",
+    vendor_name="MegaWidgets Corp",
+    line_items=[
+        LineItem(raw_name="WidgetA", sku="WidgetA", quantity=Decimal(20), unit_price=Decimal(250)),
+        LineItem(raw_name="WidgetB", sku="WidgetB", quantity=Decimal(15), unit_price=Decimal(500)),
+        LineItem(raw_name="GadgetX", sku="GadgetX", quantity=Decimal(3), unit_price=Decimal(750)),
+    ],
+    subtotal=Decimal("14750"),
+    tax_amount=Decimal("885"),
+    total=Decimal("15525"),
+)
+DOCUMENT = "INVOICE INV-1007\nWidgetA 20 x 250.00\nTotal: $15,525.00\n"
+
+
+def tool_call(name, arguments="{}", id="t1"):
+    call = SimpleNamespace(id=id, function=SimpleNamespace(name=name, arguments=arguments))
+    return completion(None, tool_calls=[call])
+
+
+def submit(verdict, objections=()):
+    args = json.dumps({"verdict": verdict, "objections": list(objections), "summary": "s"})
+    return tool_call("submit_review", args, id="s1")
+
+
+@pytest.fixture
+def base_tools(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    init_db(conn)
+    yield InvestigatorTools(conn, get_inventory(conn), POLICY)
+    conn.close()
+
+
+def tools_workflow(tmp_path, base_tools, *responses):
+    fake = FakeOpenAI(*responses)
+    client, _, _ = make_client(tmp_path, fake, mode="live")
+    return ApprovalWorkflow(client, POLICY, base_tools), fake
+
+
+def test_recompute_totals_and_source_lines(base_tools):
+    tools = CriticTools(base_tools, MATH_INVOICE, DOCUMENT)
+    totals = json.loads(tools.call("recompute_totals", "{}"))
+    assert totals["total_computed"] == "15635" and totals["difference"] == "-110"
+    assert totals["subtotal_matches_lines"] is True
+    found = json.loads(tools.call("source_lines", '{"text": "total"}'))
+    assert found["matches"] == [{"line": 3, "text": "Total: $15,525.00"}]
+    assert "error" in json.loads(tools.call("source_lines", '{"text": ""}'))
+    # The investigator's tools still work through the critic's toolbox.
+    assert json.loads(tools.call("check_stock", '{"sku": "WidgetA", "quantity": 20}')) == {
+        "sku": "WidgetA",
+        "requested": 20,
+        "stock": 15,
+        "sufficient": False,
+    }
+
+
+def test_critic_recomputes_and_catches_a_wrong_vendor_message(tmp_path, base_tools):
+    wf, fake = tools_workflow(
+        tmp_path,
+        base_tools,
+        approval("RETURN_TO_VENDOR", vendor_message="The total should be $15,600."),
+        tool_call("recompute_totals"),
+        submit("object", ["recompute_totals gives $15,635, not $15,600."]),
+        approval("RETURN_TO_VENDOR", vendor_message="The total should be $15,635.00."),
+        submit("agree"),
+    )
+    result = wf.decide(
+        MATH_INVOICE,
+        [finding("total_mismatch", "off by $110")],
+        Gate.RETURN_TO_VENDOR,
+        document=DOCUMENT,
+    )
+    assert result.vendor_message == "The total should be $15,635.00."
+    first, second = result.critic_rounds
+    assert first["verdict"] == "object" and [c["tool"] for c in first["checks"]] == [
+        "recompute_totals"
+    ]
+    assert '"difference": "-110"' in first["checks"][0]["result"]
+    assert second["verdict"] == "agree" and second["checks"] == []
+    # The tool's result went back to the model as a tool message.
+    critic_request = fake.requests[2]
+    assert critic_request["messages"][-1]["role"] == "tool"
+    assert {t["function"]["name"] for t in fake.requests[1]["tools"]} >= {
+        "recompute_totals",
+        "source_lines",
+        "submit_review",
+    }
+
+
+def test_critic_that_never_submits_fails_closed(tmp_path, base_tools):
+    wf, _ = tools_workflow(
+        tmp_path,
+        base_tools,
+        approval("APPROVE"),
+        *[tool_call("source_lines", '{"text": "Total"}', id=f"t{i}") for i in range(4)],
+    )
+    result = wf.decide(MATH_INVOICE, [finding("over_threshold", "over")], Gate.ELIGIBLE)
+    assert result.decision == Decision.HOLD  # an unreviewed approval never stands
+    assert any("critic unavailable" in n for n in result.notes)
+
+
+def test_critic_answer_in_plain_json_is_accepted(tmp_path, base_tools):
+    wf, _ = tools_workflow(tmp_path, base_tools, approval("APPROVE"), critic("agree"))
+    result = wf.decide(INVOICE, [finding("over_threshold", "over")], Gate.ELIGIBLE)
+    assert result.decision == Decision.APPROVE
+    assert result.critic_rounds[0]["checks"] == []
+
+
+def test_after_a_rejected_call_the_critic_must_submit(tmp_path, base_tools):
+    import openai
+
+    from tests.fakes import http_error
+
+    rejection = http_error(
+        openai.BadRequestError,
+        400,
+        body="Tool call validation failed: attempted to call tool 'json' which was not in "
+        "request.tools",
+    )
+    wf, fake = tools_workflow(tmp_path, base_tools, approval("APPROVE"), rejection, submit("agree"))
+    result = wf.decide(INVOICE, [finding("over_threshold", "over")], Gate.ELIGIBLE)
+    assert result.decision == Decision.APPROVE
+    retry = fake.requests[2]
+    assert [t["function"]["name"] for t in retry["tools"]] == ["submit_review"]
+    assert retry["tool_choice"] == "required"
+    assert "was rejected" in retry["messages"][-1]["content"]

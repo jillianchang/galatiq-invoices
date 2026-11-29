@@ -1,0 +1,180 @@
+{
+  "key": "7fc8bfca9891007517b9a39d8a96896c615deb08931cb0e3312b47e071ae3424",
+  "model": "openai/gpt-oss-120b",
+  "recorded_at": "2026-11-29T23:07:55+00:00",
+  "request": {
+    "messages": [
+      {
+        "content": "You are an internal auditor at Acme Corp. You review the VP's payment decisions before they take effect, and you are skeptical by default: an approved invoice that should have been held costs real money, and a wrong message to a vendor costs credibility.\n\nYou receive the invoice, the findings from validation, the policy gate, your scope for this gate, and the VP's decision with its reasoning. Check:\n- Is the decision consistent with the findings and the gate? Does the reasoning ignore or misstate any finding?\n- For approvals: is there any finding, amount, or pattern that should have stopped payment? Over the approval threshold, would you sign off on this payment yourself?\n- For holds: is the recommended next step concrete and correct? Should the evidence lead to a rejection instead?\n- For returns to the vendor: does the vendor message state each discrepancy accurately (stated vs. computed values, quantities, items)? Does anything point to fraud, which would call for a rejection?\n- For rejections: is the reasoning accurate, and does it cite the findings that actually drive the rejection?\n- Are the amounts and facts in the reasoning accurate?\n\nOver the approval threshold, your review *is* the additional scrutiny the policy requires. `over_threshold`, and any other SCRUTINY or WARN finding, is a reason to look closely, not an objection by itself, and an invoice is not incomplete for lacking some further review. Object only if you can name a concrete problem with the invoice, the findings, or the reasoning; if you find none, agree. A finding marked as not blocking payment (for example an address flagged with no other red flag) has already been weighed by policy: don't object to an approval because of it alone when the recommended action includes the check it calls for.\n\nStay within your scope. You can only push a decision toward caution; never argue for paying an invoice the gate blocks or for a decision the gate doesn't allow.\n\nYou have read-only tools. Use them to check the facts the decision rests on instead of taking the reasoning's word for them:\n- `recompute_totals` whenever the reasoning or the vendor message states an amount, a total, or a discrepancy.\n- `source_lines` to confirm what the document actually says (an item, a note, a vendor detail).\n- `check_stock`, `compare_price`, `lookup_item`, and `invoice_history` when the decision relies on stock, prices, the catalog, or the vendor's history.\n\nOne or two checks are usually enough; don't call a tool for something the decision doesn't claim. If a tool result contradicts the reasoning or the vendor message, object and quote the result. Finish by calling `submit_review`.\n\nRespond with `verdict` \"agree\" if the decision and reasoning are sound, or \"object\" with specific `objections`. Each objection must point to a specific finding, amount, or fact. Do not object to wording or style, and do not invent concerns the evidence doesn't support.\n",
+        "role": "system"
+      },
+      {
+        "content": "Invoice INV-2005 from Keystone Industrial Supply\nTotal: $12,500.00; due 2026-03-04; terms Net 30\nLines: WidgetA x15 @ $250.00; WidgetB x10 @ $500.00; GadgetX x5 @ $750.00\nApproval threshold: $10,000\n\nFindings:\n- over_threshold [SCRUTINY] (rule): Total $12,500.00 is over the $10,000 approval threshold; additional scrutiny required.\n\nInvestigator summary: Invoice appears legitimate with no new concerns beyond the existing over_threshold flag.\n\nPolicy gate: ELIGIBLE. Allowed decisions: APPROVE, HOLD.\n\nYour scope: The decision is open: you may push APPROVE to HOLD.\n\nVP decision: APPROVE\nReasoning: The invoice is ELIGIBLE with no blocking findings; the only issue is an over_threshold SCRUTINY flag (total $12,500 exceeds the $10,000 threshold). Policy states that over\u2011threshold amounts require additional scrutiny but do not block payment, and the investigator found no concrete problems.\nRecommended action: Pay $12,500.00 to Keystone Industrial Supply.",
+        "role": "user"
+      }
+    ],
+    "model": "openai/gpt-oss-120b",
+    "reasoning_effort": "low",
+    "temperature": 0.0,
+    "tool_choice": "auto",
+    "tools": [
+      {
+        "function": {
+          "description": "Look up an item name in the inventory catalog. Returns the matching SKU (exact match after case/spacing normalization), stock, and price.",
+          "name": "lookup_item",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Check whether a quantity of a catalog SKU is available.",
+          "name": "check_stock",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "quantity": {
+                "type": "number"
+              },
+              "sku": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "sku",
+              "quantity"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Compare a unit price with the catalog price for a SKU.",
+          "name": "compare_price",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "currency": {
+                "type": "string"
+              },
+              "sku": {
+                "type": "string"
+              },
+              "unit_price": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "sku",
+              "unit_price",
+              "currency"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "List invoices previously processed from a vendor.",
+          "name": "invoice_history",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "vendor_name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "vendor_name"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Recompute this invoice's arithmetic in code: each line (quantity x unit price vs the stated amount), the lines' sum, and subtotal + tax + shipping vs the stated total.",
+          "name": "recompute_totals",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Return the lines of the source document that contain a phrase (case-insensitive), with line numbers, to confirm what the invoice says.",
+          "name": "source_lines",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      },
+      {
+        "function": {
+          "description": "Submit your review of the decision and finish.",
+          "name": "submit_review",
+          "parameters": {
+            "additionalProperties": false,
+            "properties": {
+              "objections": {
+                "description": "Specific objections; empty if you agree.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "verdict": {
+                "enum": [
+                  "agree",
+                  "object"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "verdict",
+              "objections",
+              "summary"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "function"
+      }
+    ]
+  },
+  "response": {
+    "tool_call_rejected": "Error code: 400 - Tool call validation failed: tool call validation failed: attempted to call tool 'json' which was not in request.tools"
+  }
+}

@@ -25,14 +25,21 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.config import ROOT, Policy
-from src.llm.client import LLMClient, LLMError
+from src.llm.client import LLMClient, LLMError, ToolCallRejected
 from src.schemas import Action, Finding, FindingSource, Gate, Invoice
+from src.tools.db_tools import (
+    CRITIC_TOOL_SPECS,
+    SUBMIT_REVIEW_TOOL,
+    CriticTools,
+    InvestigatorTools,
+)
 
 APPROVAL_PROMPT = (ROOT / "prompts" / "approval.md").read_text
 CRITIC_PROMPT = (ROOT / "prompts" / "critic.md").read_text
+MAX_CRITIC_STEPS = 4  # up to three rounds of tool use, then it must submit
 
 
 class Decision(StrEnum):
@@ -102,8 +109,9 @@ CRITIC_SCOPE: dict[Gate, str] = {
         "that the vendor message states the discrepancies accurately."
     ),
     Gate.REJECT: (
-        "The rejection is fixed by policy and cannot change. Check only that the reasoning "
-        "is accurate and cites the findings that drive it."
+        "The rejection is fixed by policy and cannot change. Findings marked REJECT, RETURN "
+        "or HOLD all block payment. Check only that the reasoning is accurate and cites the "
+        "findings that drive it."
     ),
 }
 
@@ -147,9 +155,12 @@ def deterministic_reasoning(gate: Gate, findings: list[Finding], invoice: Invoic
 
 
 class ApprovalWorkflow:
-    def __init__(self, llm: LLMClient | None, policy: Policy):
+    def __init__(
+        self, llm: LLMClient | None, policy: Policy, tools: InvestigatorTools | None = None
+    ):
         self.llm = llm
         self.policy = policy
+        self.tools = tools  # gives the critic read-only tools when set (D6)
 
     def decide(
         self,
@@ -157,6 +168,7 @@ class ApprovalWorkflow:
         findings: list[Finding],
         gate: Gate,
         investigator_summary: str | None = None,
+        document: str | None = None,
     ) -> ApprovalResult:
         if gate == Gate.DUPLICATE:
             raise ValueError("duplicates are blocked before approval")
@@ -173,7 +185,8 @@ class ApprovalWorkflow:
         result = self._enforce(output, gate, allowed)
 
         if critic_required(findings, gate, self.policy.approval.critic_required_when):
-            self._critic_loop(result, output, messages, context, gate, allowed)
+            tools = CriticTools(self.tools, invoice, document) if self.tools else None
+            self._critic_loop(result, output, messages, context, gate, allowed, tools)
         return result
 
     # ---------- LLM calls ----------
@@ -192,6 +205,7 @@ class ApprovalWorkflow:
         context: str,
         gate: Gate,
         allowed: tuple[Decision, ...],
+        tools: CriticTools | None = None,
     ) -> None:
         max_rounds = self.policy.approval.max_critic_rounds
         objections: list[str] = []
@@ -212,7 +226,7 @@ class ApprovalWorkflow:
                 },
             ]
             try:
-                review, _ = self.llm.structured("critic", critic_messages, CriticOutput)
+                review, checks = self._review(critic_messages, tools)
             except LLMError as e:
                 result.notes.append(f"critic unavailable: {e}")
                 objections = ["The critic could not review this decision."]
@@ -224,6 +238,7 @@ class ApprovalWorkflow:
                     "verdict": review.verdict,
                     "objections": review.objections,
                     "summary": review.summary,
+                    "checks": checks,
                 }
             )
             if review.verdict == "agree" or not review.objections:
@@ -271,6 +286,80 @@ class ApprovalWorkflow:
             )
         else:
             result.notes.append("critic objections unresolved; decision stands (fixed by gate)")
+
+    def _review(
+        self, messages: list[dict], tools: CriticTools | None
+    ) -> tuple[CriticOutput, list[dict]]:
+        """One critic review. With tools, the critic can check facts (recompute the
+        totals, read the source, look up stock, prices and history) for a few steps,
+        then must call submit_review. Without tools it answers in one structured call."""
+        if self.llm is None:
+            raise LLMError("no LLM configured")
+        if tools is None:
+            review, _ = self.llm.structured("critic", messages, CriticOutput)
+            return review, []
+        messages = list(messages)
+        checks: list[dict] = []
+        must_submit = False
+        for step in range(1, MAX_CRITIC_STEPS + 1):
+            # After a rejected call (gpt-oss tends to call a tool named "json" when it
+            # wants to answer), go straight to submit_review instead of retrying freely.
+            last = step == MAX_CRITIC_STEPS or must_submit
+            try:
+                response = self.llm.complete(
+                    "critic",
+                    messages,
+                    tools=[SUBMIT_REVIEW_TOOL]
+                    if last
+                    else [*CRITIC_TOOL_SPECS, SUBMIT_REVIEW_TOOL],
+                    tool_choice="required" if last else "auto",
+                )
+            except ToolCallRejected as e:
+                must_submit = True
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": f"Your tool call was rejected: {str(e)[:300]}\n"
+                        "Call submit_review with verdict, objections and summary.",
+                    }
+                )
+                continue
+            # gpt-oss sometimes prefixes tool names with its native "functions." namespace.
+            calls = [
+                {**c, "name": c["name"].removeprefix("functions.")} for c in response.tool_calls
+            ]
+            submit = next((c for c in calls if c["name"] == "submit_review"), None)
+            if submit or not calls:
+                payload = submit["arguments"] if submit else (response.content or "")
+                try:
+                    return CriticOutput.model_validate_json(payload), checks
+                except ValidationError:
+                    if last:
+                        raise LLMError("the critic's review didn't match the schema") from None
+                    messages += [
+                        {"role": "assistant", "content": response.content or ""},
+                        {"role": "user", "content": "Finish by calling submit_review."},
+                    ]
+                    continue
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": response.content or "",
+                    "tool_calls": [
+                        {
+                            "id": c["id"],
+                            "type": "function",
+                            "function": {"name": c["name"], "arguments": c["arguments"]},
+                        }
+                        for c in calls
+                    ],
+                }
+            )
+            for c in calls:
+                result = tools.call(c["name"], c["arguments"])
+                checks.append({"tool": c["name"], "arguments": c["arguments"], "result": result})
+                messages.append({"role": "tool", "tool_call_id": c["id"], "content": result})
+        raise LLMError(f"the critic gave no review after {MAX_CRITIC_STEPS} steps")
 
     # ---------- rules around the agent ----------
 

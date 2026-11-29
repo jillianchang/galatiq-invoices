@@ -114,6 +114,15 @@ def strict_json_schema(model: type[BaseModel]) -> dict[str, Any]:
 _DURATION_PART = re.compile(r"(\d+(?:\.\d+)?)(ms|h|m|s)")
 
 
+def _rejected_output(error_text: str) -> bool:
+    """The provider rejected what the model generated (an invalid tool call, or output it
+    couldn't parse), not the request itself. Retryable: the caller can ask again."""
+    return any(
+        marker in error_text
+        for marker in ("tool call validation", "tool_use_failed", "failed_generation")
+    )
+
+
 def parse_wait_seconds(headers: Any) -> float | None:
     """Seconds to wait from a 429's headers: `retry-after` (seconds), or Groq's
     `x-ratelimit-reset-tokens` / `-requests` durations like '7.66s' or '2m59.5s'."""
@@ -202,7 +211,7 @@ class LLMClient:
                 fallback = self._capability_fallback(model, effort, schema, e)
                 if fallback is None:
                     text = str(e).lower()
-                    if "tool call validation" in text or "tool_use_failed" in text:
+                    if _rejected_output(text):
                         raise ToolCallRejected(str(e)) from e
                     raise LLMUnavailable(f"{model} rejected the request: {e}") from e
                 fallbacks.append(fallback)
@@ -293,6 +302,14 @@ class LLMClient:
         mode = self.settings.mode
         if mode in ("record", "replay"):
             cached = self.cache.get(key)
+            if cached is not None and "tool_call_rejected" in cached:
+                # The provider rejected this exact request when it was recorded: replay
+                # the rejection, so the caller takes the same path it took live.
+                self._on_event(
+                    "llm_call",
+                    {"role": role, "model": request["model"], "cache_hit": True, "rejected": True},
+                )
+                raise ToolCallRejected(cached["tool_call_rejected"])
             if cached is not None:
                 self._on_event(
                     "llm_call", {"role": role, "model": request["model"], "cache_hit": True}
@@ -316,7 +333,14 @@ class LLMClient:
                 f"~{prompt_tokens} prompt tokens exceeds the limit of {limit.max_prompt_tokens}"
             )
 
-        raw, latency_ms, waited = self._call_with_retries(request, prompt_tokens)
+        try:
+            raw, latency_ms, waited = self._call_with_retries(request, prompt_tokens)
+        except openai.BadRequestError as e:
+            text = str(e).lower()
+            if mode == "record" and (_rejected_output(text)):
+                # Record the rejection too: without it, replay would miss this request.
+                self.cache.put(key, request, {"tool_call_rejected": str(e)})
+            raise
         if mode == "record":
             self.cache.put(key, request, raw)
         response = self._to_response(

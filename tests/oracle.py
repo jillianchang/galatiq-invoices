@@ -3,7 +3,7 @@
 - Extraction: returns the ground-truth extraction for the document it is given.
 - Investigator: reports nothing new.
 - Approval agent: the first decision the gate allows (APPROVE on ELIGIBLE).
-- Critic: agrees.
+- Critic: agrees (through submit_review when it has tools).
 
 With this oracle, every deterministic expectation in evals/expected.yaml should
 pass, so a failure in an eval test is a harness or pipeline bug, not model noise.
@@ -30,6 +30,13 @@ class Oracle:
 
     def __call__(self, request):
         system = request["messages"][0]["content"]
+        if request.get("tools") and system.startswith("You are an internal auditor"):
+            self.roles.append("critic")
+            args = json.dumps({"verdict": "agree", "objections": [], "summary": "ok"})
+            call = SimpleNamespace(
+                id="c", function=SimpleNamespace(name="submit_review", arguments=args)
+            )
+            return completion(None, tool_calls=[call])
         if request.get("tools"):
             self.roles.append("investigator")
             args = json.dumps({"findings": [], "summary": "Nothing new."})

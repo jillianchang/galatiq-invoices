@@ -204,13 +204,15 @@ All of these count as independent red flags for corroborating an investigator's 
 | RETURN_TO_VENDOR | return or reject | reject; also checks the vendor message states each discrepancy accurately |
 | REJECT | reject only | nothing: it checks the reasoning cites the findings that drive the rejection |
 
-The critic reviews when the invoice is over the approval threshold or has any finding other than an informational one, for up to two rounds. An approval the critic still objects to becomes a hold; unresolved objections on a return flag the vendor message for review. An answer outside the allowed set is replaced by the gate's safe default (ELIGIBLE becomes HOLD), and the same default applies with deterministic reasoning if the model is unavailable, so a run without an LLM never pays anything.
+The critic reviews when the invoice is over the approval threshold or has any finding other than an informational one, for up to two rounds. It checks facts rather than taking the reasoning's word for them: it has the investigator's read-only tools (stock, prices, the catalog, the vendor's history) plus two bound to the invoice under review, one that recomputes the arithmetic in code and one that returns the document lines mentioning a phrase. It gets up to three rounds of tool use and must then submit its review; a critic that never submits counts as unavailable. The checks it made are recorded with each round and shown in the case file. An approval the critic still objects to becomes a hold; unresolved objections on a return flag the vendor message for review. An answer outside the allowed set is replaced by the gate's safe default (ELIGIBLE becomes HOLD), and the same default applies with deterministic reasoning if the model is unavailable, so a run without an LLM never pays anything.
 
 **Reasoning:** The agent has real authority where it's safe (approving or escalating a clean invoice) and explains every other decision. The critic can never move a decision toward payment: a REJECT or RETURN comes from a deterministic check, and letting an argument, or injected invoice text, overturn it would make the model the route to money (D3).
 
 **Superseded:** An earlier design had validation choose the route and the LLM merely advise a human. That left clean invoices and rejections with no approval reasoning, which doesn't match the spec.
 
-**In the code:** `src/agents/approval.py`, `prompts/approval.md`, `prompts/critic.md`.
+**Alternative:** A critic that only re-reads the context the VP agent saw. It can catch faulty reasoning but not a wrong fact, such as a miscalculated figure in a vendor message; that was the first version.
+
+**In the code:** `src/agents/approval.py`, `CriticTools` in `src/tools/db_tools.py`, `prompts/approval.md`, `prompts/critic.md`.
 
 ### D13. Over the threshold means more scrutiny, not an automatic hold
 
@@ -284,7 +286,7 @@ The critic reviews when the invoice is over the approval threshold or has any fi
 
 **Problem:** Reviewers may not have an API key, tests must be deterministic, and a hand-written mock wouldn't test anything about the model.
 
-**My approach:** Each model call is stored under a hash of the full request (model, reasoning effort, temperature, messages, output schema, tools). In `record` mode a cache miss calls the provider and saves the reply; in `replay` mode the system runs entirely from the committed recordings. Any change to a prompt, schema or model makes the affected requests miss, and in replay a miss fails closed (D16) rather than guessing.
+**My approach:** Each model call is stored under a hash of the full request (model, reasoning effort, temperature, messages, output schema, tools). In `record` mode a cache miss calls the provider and saves the reply; in `replay` mode the system runs entirely from the committed recordings. Any change to a prompt, schema or model makes the affected requests miss, and in replay a miss fails closed (D16) rather than guessing. When the provider rejects what the model generated (an invalid tool call, or output it couldn't parse), that rejection is recorded too, so replay follows exactly the path the live run took.
 
 **Reasoning:** The demo, the dashboard, the evals and CI all run offline, at no cost, with the agents' real recorded reasoning.
 

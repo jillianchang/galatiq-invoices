@@ -44,7 +44,7 @@ It prints a JSON log line per stage, a results panel, and the result as JSON.
 
 Without a key, the agents' model calls replay from recordings of real runs, so the results above reproduce exactly. Set `LLM_API_KEY` in `.env` to process new invoices live: upload one on the dashboard's Process page.
 
-Other commands: `make eval-replay` (score every sample, about 10 seconds), `make test` (269 tests), `make lint`.
+Other commands: `make eval-replay` (score every sample, about 10 seconds), `make test` (277 tests), `make lint`.
 
 ---
 
@@ -85,7 +85,7 @@ Grey is code, green is an LLM agent, dark green is a person. Agents can add caut
 | Ingest | Parser, or the extraction agent | JSON, CSV and XML are parsed by code. Text, email and PDF go to the extraction agent, and every value it returns must appear in the document, or it's sent back with the specific mismatch. |
 | Validate | Rules, then the investigator agent | Rules check math, stock, prices, currency, terms, payment history and warning signs in the text. The investigator uses read-only database tools to look for what rules can't express, such as an implausible address. |
 | Policy gate | Code | Turns the findings into one constraint: what the VP agent is allowed to decide. |
-| Approve | VP agent, then the critic | The VP agent decides within that constraint and writes the reasoning, next step and any vendor message. The critic reviews any invoice with a finding or over $10,000, for up to two rounds. |
+| Approve | VP agent, then the critic | The VP agent decides within that constraint and writes the reasoning, next step and any vendor message. The critic reviews any invoice with a finding or over $10,000, for up to two rounds, and checks facts with its own read-only tools rather than taking the reasoning's word: it recomputes the totals, reads the document, and checks stock and prices. |
 | Pay or log | Code | Pays exactly once (an idempotency key per invoice version), or records why not. |
 
 Orchestration is a fixed LangGraph graph: the agents act inside their steps, never on the control flow. The agents run on Groq's open-weight models: gpt-oss-20b for extraction and investigation, gpt-oss-120b for approval and the critic. The client is provider-agnostic, so moving to Grok is a configuration change plus a re-recording.
@@ -218,4 +218,3 @@ Run traces with every prompt, token count and retry are written to `traces/`, an
 
 - **Scanned documents.** PDFs need a text layer; a scan is held. Next: OCR or a vision model.
 - **A real vendor master and three-way match.** Lookalike and split detection compare only with invoices already processed, so they need history to fire.
-- **The critic's own tools.** Today it reviews the same evidence the VP saw. Giving it tools to recompute totals and re-read the source would make it an independent check.

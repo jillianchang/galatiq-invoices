@@ -235,6 +235,31 @@ def _gate_entry(d: Detail) -> str:
     )
 
 
+CHECK_WORDS = {
+    "recompute_totals": "recomputed the totals",
+    "source_lines": "read the document",
+    "check_stock": "checked stock",
+    "compare_price": "compared a price with the catalog",
+    "lookup_item": "looked up an item",
+    "invoice_history": "looked at the vendor's history",
+}
+
+
+def _check_label(check: dict) -> str:
+    """A critic tool call in words, with its key result where it has one."""
+    words = CHECK_WORDS.get(check["tool"], check["tool"])
+    try:
+        args = json.loads(check.get("arguments") or "{}")
+        result = json.loads(check.get("result") or "{}")
+    except (TypeError, ValueError):
+        return words
+    if check["tool"] == "recompute_totals" and result.get("difference") not in (None, "0", "0.00"):
+        return f"{words} (off by {result['difference']})"
+    if check["tool"] == "source_lines" and args.get("text"):
+        return f"{words} for “{args['text']}”"
+    return words
+
+
 def _vp_entry(d: Detail) -> str:
     dec = d.decision
     if not d.allowed:
@@ -250,11 +275,14 @@ def _vp_entry(d: Detail) -> str:
     for rnd in dec["critic"]:
         agrees = rnd["verdict"] == "agree"
         objections = "".join(f"<li>{esc(o)}</li>" for o in rnd["objections"])
+        checks = "; ".join(_check_label(k) for k in rnd.get("checks", []))
+        checked = f'<div class="muted" style="margin-top:4px">Checked: {esc(checks)}</div>'
         replies.append(
             f'<div class="reply"><div class="actor">Critic · round {rnd["round"]}</div>'
             f'<div class="t">{"Agrees" if agrees else "Objects"}</div>'
             f'<div class="b">{esc(rnd.get("summary") or "")}'
-            f"{f'<ul>{objections}</ul>' if objections else ''}</div></div>"
+            f"{f'<ul>{objections}</ul>' if objections else ''}</div>"
+            f"{checked if checks else ''}</div>"
         )
     if not dec["critic"]:
         replies.append(

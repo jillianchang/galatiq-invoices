@@ -135,3 +135,117 @@ class InvestigatorTools:
             (normalize_vendor(vendor_name),),
         ).fetchall()
         return {"vendor": vendor_name, "prior_invoices": [dict(r) for r in rows]}
+
+
+# ---------- the critic's tools ----------
+
+CRITIC_TOOL_SPECS: list[dict[str, Any]] = [
+    *TOOL_SPECS,
+    {
+        "type": "function",
+        "function": {
+            "name": "recompute_totals",
+            "description": "Recompute this invoice's arithmetic in code: each line "
+            "(quantity x unit price vs the stated amount), the lines' sum, and subtotal + "
+            "tax + shipping vs the stated total.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "source_lines",
+            "description": "Return the lines of the source document that contain a phrase "
+            "(case-insensitive), with line numbers, to confirm what the invoice says.",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+]
+
+SUBMIT_REVIEW_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "submit_review",
+        "description": "Submit your review of the decision and finish.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "verdict": {"type": "string", "enum": ["agree", "object"]},
+                "objections": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Specific objections; empty if you agree.",
+                },
+                "summary": {"type": "string"},
+            },
+            "required": ["verdict", "objections", "summary"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+class CriticTools(InvestigatorTools):
+    """The investigator's read-only tools, plus two bound to the invoice under review,
+    so the critic can check facts instead of taking the decision's word for them."""
+
+    def __init__(self, base: InvestigatorTools, invoice: Any, document: str | None):
+        super().__init__(base.conn, base.inventory, base.policy)
+        self.invoice = invoice
+        self.document = document or ""
+
+    def _recompute_totals(self) -> dict[str, Any]:
+        inv = self.invoice
+        cents = Decimal("0.01")
+        lines, line_sum = [], Decimal(0)
+        for li in inv.line_items:
+            computed = (
+                li.quantity * li.unit_price
+                if li.quantity is not None and li.unit_price is not None
+                else None
+            )
+            amount = li.amount if li.amount is not None else computed
+            line_sum += amount or Decimal(0)
+            lines.append(
+                {
+                    "item": li.raw_name,
+                    "quantity": li.quantity,
+                    "unit_price": li.unit_price,
+                    "stated_amount": li.amount,
+                    "computed_amount": computed,
+                    "matches": li.amount is None
+                    or computed is None
+                    or abs(li.amount - computed) <= cents,
+                }
+            )
+        base = inv.subtotal if inv.subtotal is not None else line_sum
+        computed_total = base + (inv.tax_amount or 0) + (inv.shipping or 0)
+        return {
+            "currency": inv.currency or "USD",
+            "lines": lines,
+            "lines_sum": line_sum,
+            "subtotal_stated": inv.subtotal,
+            "subtotal_matches_lines": inv.subtotal is None or abs(inv.subtotal - line_sum) <= cents,
+            "tax": inv.tax_amount,
+            "shipping": inv.shipping,
+            "total_stated": inv.total,
+            "total_computed": computed_total,
+            "difference": None if inv.total is None else inv.total - computed_total,
+        }
+
+    def _source_lines(self, text: str) -> dict[str, Any]:
+        needle = (text or "").strip().lower()
+        lines = self.document.splitlines()
+        if not needle:
+            return {"error": "give a phrase to look for"}
+        matches = [
+            {"line": n, "text": line.strip()}
+            for n, line in enumerate(lines, 1)
+            if needle in line.lower()
+        ]
+        return {"query": text, "matches": matches[:8], "document_lines": len(lines)}

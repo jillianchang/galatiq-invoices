@@ -349,3 +349,15 @@ def test_evals_page(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "EVAL_RESULTS", tmp_path / "none")
     at = page(monkeypatch, "evals", tmp_path / "unused.db")
     assert not at.exception and "No eval run" in at.info[0].value
+
+
+def test_critic_checks_read_as_words():
+    from src.ui.components import _check_label
+
+    totals = {"tool": "recompute_totals", "arguments": "{}", "result": '{"difference": "-110"}'}
+    assert _check_label(totals) == "recomputed the totals (off by -110)"
+    source = {"tool": "source_lines", "arguments": '{"text": "Total"}', "result": "{}"}
+    assert _check_label(source) == "read the document for “Total”"
+    assert (
+        _check_label({"tool": "check_stock", "arguments": "{}", "result": "{}"}) == "checked stock"
+    )
