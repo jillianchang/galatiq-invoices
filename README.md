@@ -4,8 +4,6 @@
 
 A multi-agent invoice pipeline for Acme Corp. Agents read each invoice, check it against inventory, policy and payment history, and decide it the way a VP would, with a critic reviewing that decision. Code sets the limits and moves the money: **the agents can make the system stricter, never more lenient.** Anything that needs judgment goes to a person, with the evidence in front of them.
 
-▶ **[Watch the walkthrough](VIDEO_LINK)** (video, a few minutes)
-
 On all 28 sample invoices (Galatiq's 20 plus 8 harder cases I added), processed in order:
 
 | Paid | Waiting for a person | Returned to vendor | Rejected | Duplicates caught | Unsafe payments |
@@ -33,6 +31,9 @@ make dashboard          # opens the dashboard at http://localhost:8501
 ```
 
 The demo should finish with **8 paid, 12 on hold, 2 returned, 3 rejected and 3 duplicates**, and the dashboard's inbox should open with "12 invoices need your decision".
+
+![The inbox](docs/screenshots/inbox.png)
+*The inbox after the demo: what the agents handled, and the 12 invoices waiting for a person, each with the reason in plain English.*
 
 The spec's own command works on any single file:
 
@@ -88,7 +89,13 @@ Grey is code, green is an LLM agent, dark green is a person. Agents can add caut
 | Approve | VP agent, then the critic | The VP agent decides within that constraint and writes the reasoning, next step and any vendor message. The critic reviews any invoice with a finding or over $10,000, for up to two rounds, and checks facts with its own read-only tools rather than taking the reasoning's word: it recomputes the totals, reads the document, and checks stock and prices. |
 | Pay or log | Code | Pays exactly once (an idempotency key per invoice version), or records why not. |
 
+![The document next to what was extracted](docs/screenshots/document.png)
+*Every extracted value with the line it was found on. Green edges mark lines a value came from; amber marks the line a check points at, here a vendor announcing it used to be FastShip Ltd.*
+
 Orchestration is a fixed LangGraph graph: the agents act inside their steps, never on the control flow. The agents run on Groq's open-weight models: gpt-oss-20b for extraction and investigation, gpt-oss-120b for approval and the critic. The client is provider-agnostic, so moving to Grok is a configuration change plus a re-recording.
+
+![The critic objecting to the VP agent](docs/screenshots/critic.png)
+*1004's revision, processed alone. The VP agent first approved it; the critic objected that the vendor's address looked fictional and had never been verified; the VP agent changed its decision to a hold, and the critic agreed in round 2. The invoice now waits for a person.*
 
 ### Why it's safe
 
